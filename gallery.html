@@ -1,0 +1,524 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Hand-Controlled 3D Gallery</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&family=Rajdhani:wght@300;500&display=swap');
+        
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Rajdhani', sans-serif;
+            background: linear-gradient(135deg, #0a0e27 0%, #1a1a2e 50%, #16213e 100%);
+            color: #00d4ff;
+            overflow: hidden;
+            height: 100vh;
+        }
+
+        #container {
+            position: relative;
+            width: 100%;
+            height: 100vh;
+        }
+
+        #canvas3d {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 1;
+        }
+
+        #videoContainer {
+            position: absolute;
+            bottom: 20px;
+            right: 20px;
+            z-index: 10;
+            border: 2px solid #00d4ff;
+            border-radius: 12px;
+            overflow: hidden;
+            box-shadow: 0 8px 32px rgba(0, 212, 255, 0.3);
+            background: rgba(0, 0, 0, 0.5);
+        }
+
+        #video {
+            display: block;
+            width: 240px;
+            height: 180px;
+            transform: scaleX(-1);
+        }
+
+        #canvasElement {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 240px;
+            height: 180px;
+            transform: scaleX(-1);
+        }
+
+        #controls {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            z-index: 10;
+            background: rgba(0, 0, 0, 0.7);
+            padding: 20px;
+            border-radius: 12px;
+            border: 1px solid rgba(0, 212, 255, 0.3);
+            backdrop-filter: blur(10px);
+        }
+
+        h1 {
+            font-family: 'Orbitron', sans-serif;
+            font-size: 24px;
+            margin-bottom: 15px;
+            text-shadow: 0 0 20px rgba(0, 212, 255, 0.8);
+            letter-spacing: 2px;
+        }
+
+        .instruction {
+            margin: 8px 0;
+            font-size: 14px;
+            color: #88e0ff;
+            line-height: 1.6;
+        }
+
+        .instruction strong {
+            color: #00d4ff;
+            font-weight: 500;
+        }
+
+        #status {
+            position: absolute;
+            top: 20px;
+            right: 280px;
+            z-index: 10;
+            background: rgba(0, 212, 255, 0.2);
+            padding: 12px 20px;
+            border-radius: 8px;
+            border: 1px solid #00d4ff;
+            font-family: 'Orbitron', sans-serif;
+            font-size: 14px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+
+        .loading {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            text-align: center;
+            z-index: 5;
+        }
+
+        .loading h2 {
+            font-family: 'Orbitron', sans-serif;
+            font-size: 32px;
+            margin-bottom: 20px;
+            animation: pulse 2s infinite;
+        }
+
+        @keyframes pulse {
+            0%, 100% { opacity: 1; text-shadow: 0 0 20px rgba(0, 212, 255, 0.8); }
+            50% { opacity: 0.6; text-shadow: 0 0 40px rgba(0, 212, 255, 1); }
+        }
+
+        .spinner {
+            width: 50px;
+            height: 50px;
+            border: 4px solid rgba(0, 212, 255, 0.3);
+            border-top: 4px solid #00d4ff;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+            margin: 0 auto;
+        }
+
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body>
+    <div id="container">
+        <div class="loading" id="loading">
+            <h2>Initializing Hand Tracking...</h2>
+            <div class="spinner"></div>
+        </div>
+        
+        <canvas id="canvas3d"></canvas>
+        
+        <div id="controls">
+            <h1>Hand Gallery</h1>
+            <div class="instruction"><strong>✋ Move hand left/right:</strong> Rotate gallery</div>
+            <div class="instruction"><strong>👆 Move hand up/down:</strong> Tilt view</div>
+            <div class="instruction"><strong>🤏 Pinch (thumb + index):</strong> Zoom in/out</div>
+            <div class="instruction"><strong>✌️ Peace sign:</strong> Change layout</div>
+        </div>
+
+        <div id="status">Camera: Loading...</div>
+
+        <div id="videoContainer">
+            <video id="video" playsinline></video>
+            <canvas id="canvasElement"></canvas>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+    <script>
+        // Three.js Scene Setup
+        const scene = new THREE.Scene();
+        scene.fog = new THREE.Fog(0x0a0e27, 10, 50);
+        
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        camera.position.z = 15;
+
+        const renderer = new THREE.WebGLRenderer({ 
+            canvas: document.getElementById('canvas3d'),
+            antialias: false,
+            alpha: true,
+            powerPreference: "high-performance"
+        });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.setClearColor(0x0a0e27, 1);
+
+        // Lighting
+        const ambientLight = new THREE.AmbientLight(0x404040, 1.5);
+        scene.add(ambientLight);
+
+        const pointLight1 = new THREE.PointLight(0x00d4ff, 2, 100);
+        pointLight1.position.set(10, 10, 10);
+        scene.add(pointLight1);
+
+        const pointLight2 = new THREE.PointLight(0xff00ff, 1.5, 100);
+        pointLight2.position.set(-10, -10, 10);
+        scene.add(pointLight2);
+
+        // Photo Gallery
+        const photos = [];
+        const photoGroup = new THREE.Group();
+        scene.add(photoGroup);
+
+        // Sample images (using placeholder service)
+        const imageUrls = [
+            'https://picsum.photos/400/300?random=1',
+            'https://picsum.photos/400/300?random=2',
+            'https://picsum.photos/400/300?random=3',
+            'https://picsum.photos/400/300?random=4',
+            'https://picsum.photos/400/300?random=5',
+            'https://picsum.photos/400/300?random=6',
+            'https://picsum.photos/400/300?random=7',
+            'https://picsum.photos/400/300?random=8'
+        ];
+
+        let currentLayout = 0;
+        const layouts = ['circle', 'grid', 'spiral', 'wave'];
+
+        function createPhotoMesh(url, index) {
+            const loader = new THREE.TextureLoader();
+            loader.crossOrigin = "anonymous";
+            
+            const geometry = new THREE.PlaneGeometry(4, 3);
+            const material = new THREE.MeshBasicMaterial({
+                color: 0xffffff
+            });
+
+            const mesh = new THREE.Mesh(geometry, material);
+            
+            loader.load(url, (texture) => {
+                material.map = texture;
+                material.needsUpdate = true;
+            });
+
+            // Add frame
+            const frameGeometry = new THREE.PlaneGeometry(4.2, 3.2);
+            const frameMaterial = new THREE.MeshBasicMaterial({
+                color: 0x00d4ff
+            });
+            const frame = new THREE.Mesh(frameGeometry, frameMaterial);
+            frame.position.z = -0.05;
+            mesh.add(frame);
+
+            photos.push(mesh);
+            photoGroup.add(mesh);
+            
+            positionPhoto(mesh, index, layouts[currentLayout]);
+            return mesh;
+        }
+
+        function positionPhoto(mesh, index, layout) {
+            const total = imageUrls.length;
+            
+            switch(layout) {
+                case 'circle':
+                    const angle = (index / total) * Math.PI * 2;
+                    const radius = 10;
+                    mesh.position.x = Math.cos(angle) * radius;
+                    mesh.position.y = Math.sin(angle) * radius * 0.5;
+                    mesh.position.z = Math.sin(angle) * radius * 0.3;
+                    mesh.rotation.y = -angle + Math.PI / 2;
+                    break;
+                    
+                case 'grid':
+                    const cols = 4;
+                    const spacing = 5;
+                    mesh.position.x = (index % cols) * spacing - (cols * spacing / 2) + spacing / 2;
+                    mesh.position.y = Math.floor(index / cols) * -spacing + spacing;
+                    mesh.position.z = 0;
+                    mesh.rotation.y = 0;
+                    break;
+                    
+                case 'spiral':
+                    const spiralAngle = index * 0.8;
+                    const spiralRadius = 5 + index * 0.5;
+                    mesh.position.x = Math.cos(spiralAngle) * spiralRadius;
+                    mesh.position.y = index * 1.5 - total * 0.75;
+                    mesh.position.z = Math.sin(spiralAngle) * spiralRadius;
+                    mesh.rotation.y = -spiralAngle;
+                    break;
+                    
+                case 'wave':
+                    mesh.position.x = (index - total / 2) * 4;
+                    mesh.position.y = Math.sin(index * 0.5) * 3;
+                    mesh.position.z = Math.cos(index * 0.5) * 2;
+                    mesh.rotation.y = Math.sin(index * 0.3) * 0.3;
+                    break;
+            }
+        }
+
+        // Create all photos
+        imageUrls.forEach((url, index) => {
+            createPhotoMesh(url, index);
+        });
+
+        // Hand tracking variables
+        let handDetected = false;
+        let handX = 0;
+        let handY = 0;
+        let pinchDistance = 0;
+        let isPinching = false;
+        let peaceSign = false;
+        let lastPeaceSign = false;
+        let frameCount = 0;
+        const FRAME_SKIP = 2; // Process every 2nd frame for better performance
+
+        // MediaPipe Hands Setup
+        const videoElement = document.getElementById('video');
+        const canvasElement = document.getElementById('canvasElement');
+        const canvasCtx = canvasElement.getContext('2d');
+        const statusElement = document.getElementById('status');
+
+        const hands = new Hands({
+            locateFile: (file) => {
+                return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+            }
+        });
+
+        hands.setOptions({
+            maxNumHands: 1,
+            modelComplexity: 0,
+            minDetectionConfidence: 0.3,
+            minTrackingConfidence: 0.3
+        });
+
+        hands.onResults(onResults);
+
+        function onResults(results) {
+            canvasCtx.save();
+            canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+            canvasCtx.drawImage(results.image, 0, 0, canvasElement.width, canvasElement.height);
+
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                handDetected = true;
+                statusElement.textContent = 'Hand: Detected ✓';
+                statusElement.style.background = 'rgba(0, 255, 100, 0.2)';
+                statusElement.style.borderColor = '#00ff64';
+
+                const landmarks = results.multiHandLandmarks[0];
+
+                // Draw hand landmarks
+                drawConnectors(canvasCtx, landmarks, HAND_CONNECTIONS, {color: '#00d4ff', lineWidth: 2});
+                drawLandmarks(canvasCtx, landmarks, {color: '#ff00ff', lineWidth: 1, radius: 3});
+
+                // Get palm center for position control
+                const palmCenter = landmarks[9]; // Middle finger base
+                handX = (palmCenter.x - 0.5) * 2; // Normalize to -1 to 1
+                handY = (palmCenter.y - 0.5) * 2;
+
+                // Detect pinch (thumb tip to index finger tip distance)
+                const thumbTip = landmarks[4];
+                const indexTip = landmarks[8];
+                const dx = thumbTip.x - indexTip.x;
+                const dy = thumbTip.y - indexTip.y;
+                pinchDistance = Math.sqrt(dx * dx + dy * dy);
+                isPinching = pinchDistance < 0.05;
+
+                // Detect peace sign (index and middle finger extended)
+                const indexMid = landmarks[6];
+                const middleTip = landmarks[12];
+                const middleMid = landmarks[10];
+                const ringTip = landmarks[16];
+                const pinkyTip = landmarks[20];
+
+                const indexExtended = indexTip.y < indexMid.y;
+                const middleExtended = middleTip.y < middleMid.y;
+                const ringFolded = ringTip.y > landmarks[14].y;
+                const pinkyFolded = pinkyTip.y > landmarks[18].y;
+
+                peaceSign = indexExtended && middleExtended && ringFolded && pinkyFolded;
+
+                // Change layout on peace sign
+                if (peaceSign && !lastPeaceSign) {
+                    currentLayout = (currentLayout + 1) % layouts.length;
+                    photos.forEach((photo, idx) => {
+                        animatePhotoPosition(photo, idx, layouts[currentLayout]);
+                    });
+                }
+                lastPeaceSign = peaceSign;
+
+            } else {
+                handDetected = false;
+                statusElement.textContent = 'Hand: Not Detected';
+                statusElement.style.background = 'rgba(255, 100, 0, 0.2)';
+                statusElement.style.borderColor = '#ff6400';
+            }
+
+            canvasCtx.restore();
+        }
+
+        function animatePhotoPosition(mesh, index, layout) {
+            const targetPos = new THREE.Vector3();
+            let targetRotY = 0;
+
+            const total = imageUrls.length;
+            
+            switch(layout) {
+                case 'circle':
+                    const angle = (index / total) * Math.PI * 2;
+                    const radius = 10;
+                    targetPos.x = Math.cos(angle) * radius;
+                    targetPos.y = Math.sin(angle) * radius * 0.5;
+                    targetPos.z = Math.sin(angle) * radius * 0.3;
+                    targetRotY = -angle + Math.PI / 2;
+                    break;
+                    
+                case 'grid':
+                    const cols = 4;
+                    const spacing = 5;
+                    targetPos.x = (index % cols) * spacing - (cols * spacing / 2) + spacing / 2;
+                    targetPos.y = Math.floor(index / cols) * -spacing + spacing;
+                    targetPos.z = 0;
+                    targetRotY = 0;
+                    break;
+                    
+                case 'spiral':
+                    const spiralAngle = index * 0.8;
+                    const spiralRadius = 5 + index * 0.5;
+                    targetPos.x = Math.cos(spiralAngle) * spiralRadius;
+                    targetPos.y = index * 1.5 - total * 0.75;
+                    targetPos.z = Math.sin(spiralAngle) * spiralRadius;
+                    targetRotY = -spiralAngle;
+                    break;
+                    
+                case 'wave':
+                    targetPos.x = (index - total / 2) * 4;
+                    targetPos.y = Math.sin(index * 0.5) * 3;
+                    targetPos.z = Math.cos(index * 0.5) * 2;
+                    targetRotY = Math.sin(index * 0.3) * 0.3;
+                    break;
+            }
+
+            mesh.userData.targetPos = targetPos;
+            mesh.userData.targetRotY = targetRotY;
+        }
+
+        const cameraInstance = new Camera(videoElement, {
+            onFrame: async () => {
+                frameCount++;
+                // Skip frames to improve performance
+                if (frameCount % FRAME_SKIP === 0) {
+                    await hands.send({image: videoElement});
+                }
+            },
+            width: 480,
+            height: 360
+        });
+
+        cameraInstance.start().then(() => {
+            document.getElementById('loading').style.display = 'none';
+        });
+
+        // Animation variables
+        let targetRotationY = 0;
+        let targetRotationX = 0;
+        let currentRotationY = 0;
+        let currentRotationX = 0;
+        let targetZoom = 15;
+        let currentZoom = 15;
+
+        // Animation loop
+        function animate() {
+            requestAnimationFrame(animate);
+
+            if (handDetected) {
+                // Rotation control
+                targetRotationY = handX * Math.PI;
+                targetRotationX = -handY * Math.PI * 0.3;
+
+                // Zoom control with pinch
+                if (isPinching) {
+                    targetZoom = 10 + (1 - pinchDistance * 10) * 20;
+                    targetZoom = Math.max(8, Math.min(30, targetZoom));
+                } else {
+                    targetZoom = 15;
+                }
+            }
+
+            // Smooth interpolation
+            currentRotationY += (targetRotationY - currentRotationY) * 0.1;
+            currentRotationX += (targetRotationX - currentRotationX) * 0.1;
+            currentZoom += (targetZoom - currentZoom) * 0.1;
+
+            photoGroup.rotation.y = currentRotationY;
+            photoGroup.rotation.x = currentRotationX;
+            camera.position.z = currentZoom;
+
+            // Animate photos to target positions
+            photos.forEach(photo => {
+                if (photo.userData.targetPos) {
+                    photo.position.lerp(photo.userData.targetPos, 0.05);
+                    
+                    if (photo.userData.targetRotY !== undefined) {
+                        const rotDiff = photo.userData.targetRotY - photo.rotation.y;
+                        photo.rotation.y += rotDiff * 0.05;
+                    }
+                }
+            });
+
+            renderer.render(scene, camera);
+        }
+
+        animate();
+
+        // Handle window resize
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+    </script>
+</body>
+</html>
